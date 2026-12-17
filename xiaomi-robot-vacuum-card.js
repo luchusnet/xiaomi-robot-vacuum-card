@@ -1,6 +1,6 @@
-// xiaomi-robot-vacuum-card — v1.3.18
+// xiaomi-robot-vacuum-card — v1.3.20
 // MIT License — https://github.com/tojolab/xiaomi-robot-vacuum-card
-const CARD_VERSION = '1.3.18';
+const CARD_VERSION = '1.3.20';
 const MAX_ZONES = 3;
 
 class XiaomiS20PlusVacuumCardV3 extends HTMLElement {
@@ -30,7 +30,7 @@ class XiaomiS20PlusVacuumCardV3 extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({mode:'open'});
-    this._hass=null;this._config={};this._selectedRooms=[];this._taskRooms=[];this._breakCharging=false;
+    this._hass=null;this._config={};this._selectedRooms=[];this._taskRooms=[];this._breakCharging=false;this._lastTask={rooms:[],at:0};this._phase={k:'',at:0};
     this._fanLevel='Turbo';this._waterLevel='Off';this._cleanMode='Vacuuming';this._route='Daily';
     this._running=false;this._rooms=[];this._rendered=false;this._vacuumState='idle';
     this._battery=null;this._optsSynced=false;this._rawStatus='';this._cleaningLocked=false;this._cleaningLockedAt=0;
@@ -121,6 +121,12 @@ class XiaomiS20PlusVacuumCardV3 extends HTMLElement {
     // Rooms of the task in progress as reported by the robot (survives reloads and tasks started elsewhere)
     let tr=[];try{const cc=JSON.parse(vs?.attributes?.['vacuum.current_cleaning_config']||'{}');if(Array.isArray(cc.rooms))tr=cc.rooms.map(String);}catch(e){}
     if(tr.join()!==this._taskRooms.join()){this._taskRooms=tr;changed=true;}
+    if(tr.length&&tr.join()!==this._lastTask.rooms.join()){this._lastTask={rooms:tr,at:Date.now()};h.callWS({type:'frontend/set_user_data',key:'xiaomi-robot-vacuum-card-last-task',value:this._lastTask}).catch(()=>{});}
+    else if(tr.length)this._lastTask.at=Date.now();
+    // Task phase from the robot status: 'finishing' = heading home or washing the mops after the task ended (Go Charging 6, StationWorking 14);
+    // 'midtask' = paused or at the base in the middle of a task. Remembered across reloads to tell an end-of-task mop wash from a dropped task.
+    {const st=Number(vs?.attributes?.['vacuum.status']);const ph=[6,14].includes(st)?'finishing':[3,5,7,12,13,19,20].includes(st)?'midtask':[4,10,16,17].includes(st)?'cleaning':'';
+    if(ph&&ph!==this._phase.k){this._phase={k:ph,at:Date.now()};h.callWS({type:'frontend/set_user_data',key:'xiaomi-robot-vacuum-card-phase',value:this._phase}).catch(()=>{});changed=true;}}
     // Load rooms: prefer camera entity (xiaomi_cloud_map_extractor), fallback to vacuum_extend.room_info
     {
       let nr=[];
@@ -260,7 +266,7 @@ class XiaomiS20PlusVacuumCardV3 extends HTMLElement {
   _updateEditMode(){this.classList.toggle('ha-edit-mode',this._isEditMode());}
   connectedCallback(){this._onUrlChange=()=>this._updateEditMode();window.addEventListener('popstate',this._onUrlChange);window.addEventListener('location-changed',this._onUrlChange);}
   disconnectedCallback(){window.removeEventListener('popstate',this._onUrlChange);window.removeEventListener('location-changed',this._onUrlChange);}
-  async _loadCustomIcons(){try{const ri=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-icons'});this._customIcons=ri?.value||{};}catch(e){this._customIcons={};} try{const rn=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-names'});this._customNames=rn?.value||{};}catch(e){this._customNames={};} try{const cs=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-cleaning-state'});const st=cs?.value;if(st&&Array.isArray(st.rooms)&&st.lockedAt&&(Date.now()-st.lockedAt<90*60*1000)){this._selectedRooms=st.rooms;if(!this._cleaningLocked){this._cleaningLocked=true;this._cleaningLockedAt=st.lockedAt;this._sensorMode='detecting';this._detectionStartedAt=st.lockedAt;}}else if(st){this._hass.callWS({type:'frontend/set_user_data',key:'xiaomi-robot-vacuum-card-cleaning-state',value:null});}}catch(e){}this.render();}
+  async _loadCustomIcons(){try{const ri=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-icons'});this._customIcons=ri?.value||{};}catch(e){this._customIcons={};} try{const rn=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-names'});this._customNames=rn?.value||{};}catch(e){this._customNames={};} try{const cs=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-cleaning-state'});const st=cs?.value;if(st&&Array.isArray(st.rooms)&&st.lockedAt&&(Date.now()-st.lockedAt<90*60*1000)){this._selectedRooms=st.rooms;if(!this._cleaningLocked){this._cleaningLocked=true;this._cleaningLockedAt=st.lockedAt;this._sensorMode='detecting';this._detectionStartedAt=st.lockedAt;}}else if(st){this._hass.callWS({type:'frontend/set_user_data',key:'xiaomi-robot-vacuum-card-cleaning-state',value:null});}}catch(e){} try{const lt=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-last-task'});const v=lt?.value;if(v&&Array.isArray(v.rooms)&&!this._lastTask.rooms.length)this._lastTask={rooms:v.rooms.map(String),at:v.at||0};}catch(e){} try{const ph=await this._hass.callWS({type:'frontend/get_user_data',key:'xiaomi-robot-vacuum-card-phase'});const v=ph?.value;if(v?.k&&v.at>this._phase.at)this._phase={k:v.k,at:v.at};}catch(e){}this.render();}
   _saveIcon(id,icon){this._customIcons[id]=icon;this._hass.callWS({type:'frontend/set_user_data',key:'xiaomi-robot-vacuum-card-icons',value:this._customIcons});this.render();}
   _clearIcon(id){delete this._customIcons[id];this._hass.callWS({type:'frontend/set_user_data',key:'xiaomi-robot-vacuum-card-icons',value:this._customIcons});this.render();}  _saveName(id,name){if(name.trim())this._customNames[id]=name.trim();else delete this._customNames[id];this._hass.callWS({type:'frontend/set_user_data',key:'xiaomi-robot-vacuum-card-names',value:this._customNames});this.render();}
   _roomIconHtml(r){const c=this._customIcons[r.id];return`<ha-icon class="ribox-icon" icon="${c||r.icon}"></ha-icon>`;}
@@ -353,8 +359,19 @@ ${ce?badge(66):''}${df?badge(154):''}
     // The robot left the paused state: give its fault flags a couple of polls to clear before showing the dialog again
     if(wf?.stage==='waiting'&&!['paused','error'].includes(this._vacuumState)){this._wFlow=null;this._waterSnoozeUntil=Date.now()+180000;setTimeout(()=>this.render(),180500);return '';}
     const vs=this._vacuumState;
+    // Tanks only run out at the base: while the robot is out cleaning, a tank fault is a stale flag
+    if(vs==='cleaning'&&!wf)return '';
     const ctx=waterFault||this._cleaningLocked||['paused','error','cleaning','returning'].includes(vs)||(Date.now()-this._lastStartAt<15*60*1000);
-    if(!ctx||this._waterDismissed||Date.now()<this._waterSnoozeUntil)return '';
+    if(!ctx||this._waterDismissed||(Date.now()<this._waterSnoozeUntil&&!['paused','error'].includes(vs)))return '';
+    if(this._finalWash()&&(!wf||wf.kind==='wash')){
+      const fail=wf?.stage==='failed',busy=wf?.stage==='sending';const has=!!this._washAction();
+      const msg=busy?'Sending the mop wash to the robot…':fail?wf.msg:`The cleaning is done, but the base ran out of water while washing the mops. Refill the clean water tank${df?' and empty the dirty water tank':''}, then tap ${has?'Wash mops':'Dismiss and finish the wash from the Xiaomi app'}.`;
+      return`<div class="water-modal"><div class="water-box">${this._tankSvg(ce,df)}<div class="water-title">Mop wash interrupted</div><div class="water-msg${fail?' warn':''}">${busy?`<span class="spin">${this._svg('spn',14,'currentColor')}</span> `:''}${msg}</div><div class="water-btns"${has?'':' style="grid-template-columns:1fr"'}><button class="btn primary-btn cancel-btn" id="wcancel">Dismiss</button>${has?`<button class="btn primary-btn start-btn" id="wcont"${busy?' disabled':''}>${fail?'Try again':'Wash mops'}</button>`:''}</div></div></div>`;
+    }
+    if(this._taskLost()&&!wf){
+      const again=this._lostTaskRooms();const names=again.map(id=>{const r=this._rooms.find(x=>x.id===id);return this._customNames[id]||r?.name||id;}).join(', ');
+      return`<div class="water-modal"><div class="water-box">${this._tankSvg(ce,df)}<div class="water-title">Cleaning was cancelled</div><div class="water-msg">The robot cancelled the task after waiting too long for the tank. ${again.length?`Make sure the tank is ready, then tap Start again to clean ${names}.`:'Make sure the tank is ready and start a new cleaning.'}</div><div class="water-btns"${again.length?'':' style="grid-template-columns:1fr"'}><button class="btn primary-btn cancel-btn" id="wcancel">Dismiss</button>${again.length?'<button class="btn primary-btn start-btn" id="wcont">Start again</button>':''}</div></div></div>`;
+    }
     const title=ce&&df?'Water tanks need attention':ce?'Clean water tank is empty':'Dirty water tank is full';
     let msg=ce&&df?'Refill the clean water tank and empty the dirty water tank, then tap Continue.':ce?'Refill the clean water tank in the base station, then tap Continue.':'Empty the dirty water tank in the base station, then tap Continue.';
     let busy=false,cont='Continue';
@@ -363,8 +380,37 @@ ${ce?badge(66):''}${df?badge(154):''}
     else if(wf?.stage==='failed'){msg=wf.msg;cont='Try again';}
     return`<div class="water-modal"><div class="water-box">${this._tankSvg(ce,df)}<div class="water-title">${title}</div><div class="water-msg${wf?.stage==='failed'?' warn':''}">${busy?`<span class="spin">${this._svg('spn',14,'currentColor')}</span> `:''}${msg}</div><div class="water-btns"><button class="btn primary-btn cancel-btn" id="wcancel">Cancel</button><button class="btn primary-btn start-btn" id="wcont"${busy?' disabled':''}>${cont}</button></div></div></div>`;
   }
+  // Tank fault still reported, but the robot is back at the dock with no task: it gave up on the paused task
+  _taskLost(){const vs=this._vacuumState;return['docked','idle'].includes(vs)&&!this._cleaningLocked&&!this._breakCharging&&!this._running&&!this._taskRooms.length&&Date.now()-this._lastStartAt>15*60*1000&&!this._finalWash();}
+  // Tank fault at the dock after the task already ended (the base ran out of water during the final mop wash): only the wash is pending
+  _finalWash(){return this._phase.k==='finishing'&&Date.now()-this._phase.at<6*3600*1000&&['docked','idle'].includes(this._vacuumState)&&!this._cleaningLocked&&!this._breakCharging&&!this._running;}
+  // start-mop-wash (siid 2, aiid 19) on the OV21GL. Override with wash_action:{siid,aiid}.
+  _washAction(){
+    const wa=this._config.wash_action;if(wa&&wa.siid&&wa.aiid)return wa;
+    const did=this._hass?.entities?.[this._E.vc]?.device_id;const model=String(this._hass?.devices?.[did]?.model||'');
+    return /ov21gl/i.test(model)?{siid:2,aiid:19}:null;
+  }
+  async _washMops(){
+    const wa=this._washAction();if(!wa){this._waterDismissed=true;this.render();return;}
+    this._wFlow={stage:'sending',kind:'wash'};this.render();
+    const call=async()=>{try{const r=await this._hass.callService('xiaomi_miot','call_action',{entity_id:this._activeVc||this._E.vc,siid:wa.siid,aiid:wa.aiid,params:[]},undefined,false,true);const res=r?.response||{};return{ok:res.code===0||res.code===1,code:res.code,error:res.error};}catch(e){return{ok:false,error:e?.message||String(e)};}};
+    let r=await call();
+    if(!r.ok){await new Promise(x=>setTimeout(x,2500));r=await call();}
+    if(!r.ok){this._wFlow={stage:'failed',kind:'wash',msg:`The robot didn't accept the command${r.code!=null?` (code ${r.code})`:''}${r.error?`: ${r.error}`:''}. Check that it's online and try again.`};this.render();return;}
+    // Give the base a couple of polls to clear the tank fault before showing the dialog again
+    this._wFlow=null;this._waterSnoozeUntil=Date.now()+180000;setTimeout(()=>this.render(),180500);this.render();
+  }
+  _lostTaskRooms(){return Date.now()-this._lastTask.at<12*3600*1000?this._lastTask.rooms.filter(id=>this._rooms.some(r=>r.id===id)):[];}
   async _waterContinue(){
     const vs=this._vacuumState;
+    // End-of-task mop wash cut short by the tank: finish the wash, never re-run the cleaning
+    if(this._finalWash()&&(!this._wFlow||this._wFlow.kind==='wash'))return this._washMops();
+    if(this._taskLost()){
+      const again=this._lostTaskRooms();if(!again.length)return;
+      this._selectedRooms=again;this._cleaningModeTab='rooms';
+      this._waterSnoozeUntil=Date.now()+180000;setTimeout(()=>this.render(),180500);this.render();
+      this.startCleaning();return;
+    }
     const taskRunning=vs==='paused'||vs==='error'||(this._cleaningLocked&&this._sensorMode==='live');
     if(!taskRunning&&(this._lastStartKind==='rooms'&&this._selectedRooms.length||this._lastStartKind==='zones'&&this._selectedZones.length)){
       this._waterSnoozeUntil=Date.now()+30000;setTimeout(()=>this.render(),30500);this.render();
@@ -380,6 +426,10 @@ ${ce?badge(66):''}${df?badge(154):''}
     setTimeout(()=>{if(this._wFlow===flow){this._wFlow={stage:'failed',msg:'The robot is still paused and still reports a tank problem. Make sure the tank is full and pushed all the way in, then try again.'};this.render();}},150000);
   }
   _waterCancel(){
+    // Already home after the task: nothing to cancel, just hide the dialog
+    if(this._finalWash()){this._waterDismissed=true;this._wFlow=null;this.render();return;}
+    // Nothing to cancel when the robot already dropped the task: just dismiss, and nudge the robot to clear its stale fault
+    if(this._taskLost()){this._waterDismissed=true;this._wFlow=null;this._resume();this.render();return;}
     this._waterDismissed=true;this._wFlow=null;
     this._lastAction='home';this._svc('return_to_base');this._endTask();this._sensorMode='unknown';this._optimisticState=null;this.render();
   }
